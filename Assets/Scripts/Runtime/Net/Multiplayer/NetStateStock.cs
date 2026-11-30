@@ -135,7 +135,7 @@ namespace GoF2Remake.Multiplayer
         [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
         void PurchaseQuotesRpc(int station, int part, int count, byte[] data, RpcParams rpc = default)
         {
-            if (count < 1 || count > NetProfiles.MaxChunks || part < 0 || part >= count || data == null) return;
+            if (count < 1 || count > NetProfiles.MaxChunks || part < 0 || part >= count || data == null || data.Length > NetProfiles.ChunkBytes) return;
             if (part == 0) { purchaseQuoteStation = station; purchaseQuoteParts = new byte[count][]; }
             if (purchaseQuoteParts == null || purchaseQuoteStation != station || purchaseQuoteParts.Length != count) return;
             purchaseQuoteParts[part] = data;
