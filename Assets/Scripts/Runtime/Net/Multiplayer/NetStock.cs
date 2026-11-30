@@ -70,6 +70,36 @@ namespace GoF2Remake.Multiplayer
         static readonly Dictionary<int, (int amount, int target, int pressure, int hops)> marketQuotes =
             new Dictionary<int, (int, int, int, int)>();
 
+        static readonly Dictionary<int, List<EconomyPurchaseLot>> purchaseQuotes = new Dictionary<int, List<EconomyPurchaseLot>>();
+
+        // Private quotes are sent separately from shared station stock. Only the
+        // server's canonical receipt book can set the refund amount.
+        internal static void ApplyPurchaseQuotes(int station, string json)
+        {
+            pending.Add(() =>
+            {
+                purchaseQuotes[station] = string.IsNullOrEmpty(json) ? new List<EconomyPurchaseLot>() :
+                    NetProfiles.CopyPurchaseLots(JsonUtility.FromJson<SaveData>(json)?.economyPurchaseLots);
+                Changed?.Invoke(station);
+            });
+        }
+
+        internal static string HostPurchaseQuotes(ulong client, int station)
+        {
+            if (!NetProfiles.Controls(client) || !NetGuard.DockedAt(client, station)) return "";
+            string key = NetProfiles.PurchaseStationKey(station);
+            var lots = NetProfiles.EconomyPurchaseLots(NetProfiles.AccountOf(client));
+            lots.RemoveAll(lot => lot.station != key);
+            return JsonUtility.ToJson(new SaveData { economyPurchaseLots = lots });
+        }
+
+        static List<int> RefundPrices(int station, int item, int units)
+        {
+            if (!purchaseQuotes.TryGetValue(station, out var lots)) return new List<int>();
+            return NetProfiles.ConsumePurchaseLots(NetProfiles.CopyPurchaseLots(lots),
+                NetProfiles.PurchaseItemKey(item), NetProfiles.PurchaseStationKey(station), units);
+        }
+
         static bool priceTradePending;
         static long priceTradeSequence;
         static int priceTradeStation, priceTradeItem;
@@ -86,6 +116,11 @@ namespace GoF2Remake.Multiplayer
         {
             price = 0;
             if (!ManagedPricing(station, item) || !quotes.TryGetValue((station, item), out var q)) return false;
+            if (!buy)
+            {
+                var refunds = RefundPrices(station, item, 1);
+                if (refunds.Count > 0) { price = refunds[0]; return true; }
+            }
             int listPrice = UnitPrice(q.basis, q.stock, q.target, q.pressure, q.hops, buy);
             price = buy ? NetFactionsClient.BuyPrice(station, listPrice) : NetFactionsClient.SellPrice(station, listPrice);
             return true;
@@ -151,8 +186,10 @@ namespace GoF2Remake.Multiplayer
             total = 0;
             if (!ManagedPricing(station, item) || !quotes.TryGetValue((station, item), out var q) ||
                 units < 1 || units > 500 || (buy && units > q.stock)) return false;
+            var refunds = buy ? new List<int>() : RefundPrices(station, item, units);
             for (int i = 0; i < units; i++)
             {
+                if (i < refunds.Count) { total += refunds[i]; continue; }
                 int list = UnitPrice(q.basis, q.stock + (buy ? -i : i), q.target, q.pressure, q.hops, buy);
                 total += buy ? NetFactionsClient.BuyPrice(station, list) : NetFactionsClient.SellPrice(station, list);
             }
@@ -217,7 +254,7 @@ namespace GoF2Remake.Multiplayer
         {
             localSave = null;
             stocks.Clear();
-            quotes.Clear(); marketQuotes.Clear(); priceTradePending = false;
+            quotes.Clear(); marketQuotes.Clear(); purchaseQuotes.Clear(); priceTradePending = false;
             nextEconomyTick = nextFreightPulse = nextFreightDispatch = 0;
             economyDiagnosticStarted = false;
             nextEconomyDiagnosticWarning = 0;
@@ -852,13 +889,19 @@ namespace GoF2Remake.Multiplayer
                 return "Not enough stock or cargo capacity.";
             if (!buy && (units > rule.Maximum - balance.Amount || units > NetProfiles.CargoAmount(account, item)))
                 return "Not enough cargo or station capacity.";
+            var lots = NetProfiles.EconomyPurchaseLots(account);
+            string stationKey = NetProfiles.PurchaseStationKey(station), itemKey = NetProfiles.PurchaseItemKey(item);
+            var refunds = buy ? new List<int>() : NetProfiles.ConsumePurchaseLots(lots, itemKey, stationKey, units);
             long total = 0, tax = 0;
             string faction = null;
             for (int i = 0; i < units; i++)
             {
                 int list = UnitPrice(basis, balance.Amount + (buy ? -i : i), rule.Target, pressure, balance.ImportHops, buy);
-                total += NetFactions.EconomyPrice(client, station, list, buy, buy && i >= balance.Resale ? 1 : 0,
+                if (i < refunds.Count) { total += refunds[i]; continue; }
+                int paid = NetFactions.EconomyPrice(client, station, list, buy, buy && i >= balance.Resale ? 1 : 0,
                     out string owner, out long unitTax);
+                total += paid;
+                if (buy) NetProfiles.AddPurchaseLot(lots, stationKey, itemKey, paid);
                 if (unitTax > 0) { faction = owner; tax += unitTax; }
             }
             if (total != expected) return "The market price has changed. Review the new quote.";
@@ -867,7 +910,7 @@ namespace GoF2Remake.Multiplayer
             int moved = buy ? units : -units;
             long creditChange = buy ? -total : total;
             AdvancedEconomyLedger.Set(station, rule, old - moved, buy ? Math.Max(0, oldResale - units) : oldResale + units);
-            if (!NetPlayerStations.CommitEconomyTrade(account, item, moved, creditChange, faction, tax, AdvancedEconomyLedger.Snapshot()))
+            if (!NetPlayerStations.CommitEconomyTrade(account, item, moved, creditChange, faction, tax, AdvancedEconomyLedger.Snapshot(), lots))
             {
                 AdvancedEconomyLedger.Set(station, rule, old, oldResale);
                 return "Trade could not be journalled. No transfer was committed.";
