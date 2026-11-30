@@ -8,6 +8,36 @@ namespace GoF2Remake.Tests
 {
     public class AdvancedEconomyTests
     {
+        [Test]
+        public void PurchaseLotsRefundOriginalUnitPricesInOrder()
+        {
+            var lots = new List<EconomyPurchaseLot>();
+            NetProfiles.AddPurchaseLot(lots, "A", "ore", 100);
+            NetProfiles.AddPurchaseLot(lots, "A", "ore", 100);
+            NetProfiles.AddPurchaseLot(lots, "B", "ore", 220);
+            NetProfiles.AddPurchaseLot(lots, "A", "ore", 140);
+            var quote = NetProfiles.CopyPurchaseLots(lots);
+            CollectionAssert.AreEqual(new[] { 100, 100, 140 }, NetProfiles.ConsumePurchaseLots(quote, "ore", "A", 3));
+            Assert.AreEqual(3, lots.Count, "Quoting must not spend a receipt.");
+            CollectionAssert.AreEqual(new[] { 100 }, NetProfiles.ConsumePurchaseLots(lots, "ore", "A", 1));
+            CollectionAssert.AreEqual(new[] { 100, 140 }, NetProfiles.ConsumePurchaseLots(lots, "ore", "A", 2));
+            CollectionAssert.AreEqual(new[] { 220 }, NetProfiles.ConsumePurchaseLots(lots, "ore", "B", 1));
+            Assert.IsEmpty(lots);
+        }
+
+        [Test]
+        public void PurchaseLotsCannotBeRefundedAfterSaleElsewhere()
+        {
+            var lots = new List<EconomyPurchaseLot>();
+            NetProfiles.AddPurchaseLot(lots, "A", "ore", 300);
+            NetProfiles.AddPurchaseLot(lots, "A", "ore", 300);
+            NetProfiles.AddPurchaseLot(lots, "A", "food", 75);
+            Assert.IsEmpty(NetProfiles.ConsumePurchaseLots(lots, "ore", "B", 1));
+            CollectionAssert.AreEqual(new[] { 300 }, NetProfiles.ConsumePurchaseLots(lots, "ore", "A", 2));
+            Assert.IsEmpty(NetProfiles.ConsumePurchaseLots(lots, "ore", "A", 1));
+            CollectionAssert.AreEqual(new[] { 75 }, NetProfiles.ConsumePurchaseLots(lots, "food", "A", 1));
+        }
+
         [TestCase(50, 100, 0, 0, true, 1500)]
         [TestCase(50, 100, 0, 0, false, 1350)]
         [TestCase(200, 100, 0, 0, true, 700)]
