@@ -72,6 +72,12 @@ namespace GoF2Remake.Multiplayer
 
         static readonly Dictionary<int, List<EconomyPurchaseLot>> purchaseQuotes = new Dictionary<int, List<EconomyPurchaseLot>>();
 
+        [Serializable]
+        sealed class PurchaseQuotePayload
+        {
+            public List<EconomyPurchaseLot> lots = new List<EconomyPurchaseLot>();
+        }
+
         // Private quotes are sent separately from shared station stock. Only the
         // server's canonical receipt book can set the refund amount.
         internal static void ApplyPurchaseQuotes(int station, string json)
@@ -79,18 +85,18 @@ namespace GoF2Remake.Multiplayer
             pending.Add(() =>
             {
                 purchaseQuotes[station] = string.IsNullOrEmpty(json) ? new List<EconomyPurchaseLot>() :
-                    NetProfiles.CopyPurchaseLots(JsonUtility.FromJson<SaveData>(json)?.economyPurchaseLots);
+                    NetProfiles.CopyPurchaseLots(JsonUtility.FromJson<PurchaseQuotePayload>(json)?.lots);
                 Changed?.Invoke(station);
             });
         }
 
         internal static string HostPurchaseQuotes(ulong client, int station)
         {
-            if (!NetProfiles.Controls(client) || !NetGuard.DockedAt(client, station)) return "";
+            if (!NetProfiles.Controls(client) || !NetGuard.DockedAt(client, station)) return "{}";
             string key = NetProfiles.PurchaseStationKey(station);
             var lots = NetProfiles.EconomyPurchaseLots(NetProfiles.AccountOf(client));
             lots.RemoveAll(lot => lot.station != key);
-            return JsonUtility.ToJson(new SaveData { economyPurchaseLots = lots });
+            return JsonUtility.ToJson(new PurchaseQuotePayload { lots = lots });
         }
 
         static List<int> RefundPrices(int station, int item, int units)
