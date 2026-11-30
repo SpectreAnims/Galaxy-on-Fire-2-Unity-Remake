@@ -51,6 +51,8 @@ namespace GoF2Remake.Multiplayer
             public string account;
             public string registryJson;
             public string advancedEconomyJson;
+            public string purchaseAccount;
+            public List<EconomyPurchaseLot> purchaseLots;
             // Durable completion marker; old journals deserialize as unfinished.
             public bool completed;
             public List<StationCargoTarget> cargo = new List<StationCargoTarget>();
@@ -140,13 +142,13 @@ namespace GoF2Remake.Multiplayer
         }
 
         internal static bool CommitEconomyTrade(string account, int item, int delta, long credits,
-            string faction, long tax, string economyJson)
+            string faction, long tax, string economyJson, List<EconomyPurchaseLot> purchaseLots = null)
         {
             if (string.IsNullOrEmpty(economyJson)) return false;
             return CommitProfileTransaction(new List<(string account, int item, int delta)> { (account, item, delta) },
                 credits == 0 ? null : new List<(string account, long delta)> { (account, credits) },
                 tax == 0 ? null : new List<(string factionId, long delta)> { (faction, tax) },
-                economyJson: economyJson);
+                economyJson: economyJson, purchaseAccount: account, purchaseLots: purchaseLots);
         }
 
         internal static bool CommitFreightRescueReward(string account, long reward, string economyJson)
@@ -160,7 +162,8 @@ namespace GoF2Remake.Multiplayer
             List<(string account, long delta)> creditChanges,
             List<(string factionId, long delta)> factionBankChanges,
             List<(string account, List<StoredShip> ships)> shipChanges = null,
-            StationRecoveryTarget recoveryTarget = null, bool registryOnly = false, string economyJson = null)
+            StationRecoveryTarget recoveryTarget = null, bool registryOnly = false, string economyJson = null,
+            string purchaseAccount = null, List<EconomyPurchaseLot> purchaseLots = null)
         {
             if (!NetGame.IsServer || persistenceFaulted || registry == null || string.IsNullOrEmpty(path)) return false;
             if (File.Exists(TransactionPath))
@@ -224,7 +227,8 @@ namespace GoF2Remake.Multiplayer
             if (recoveryTarget != null && (string.IsNullOrEmpty(recoveryTarget.account) || recoveryTarget.recoveries == null)) return false;
             if (!registryOnly && cargoTargets.Count == 0 && creditTargets.Count == 0 && factionBankTargets.Count == 0 && shipTargets.Count == 0 && recoveryTarget == null) return false;
             if (!CanPublishStationSnapshot(Snapshot)) return false;
-            var journal = new StationTransactionJournal { registryJson = JsonUtility.ToJson(registry, true), advancedEconomyJson = economyJson };
+            var journal = new StationTransactionJournal { registryJson = JsonUtility.ToJson(registry, true), advancedEconomyJson = economyJson,
+                purchaseAccount = purchaseLots == null ? null : purchaseAccount, purchaseLots = purchaseLots };
             foreach (var target in cargoTargets)
                 journal.cargo.Add(new StationCargoTarget { account = target.Key.account, item = target.Key.item, amount = target.Value });
             foreach (var target in creditTargets)
@@ -336,7 +340,8 @@ namespace GoF2Remake.Multiplayer
                 List<DeathRecovery> recoveries = null;
                 foreach (var target in journal.deathRecoveries)
                     if (target.account == account) recoveries = target.recoveries;
-                if (!NetProfiles.ApplyStationProfileTargets(account, cargo, credits, ships, recoveries)) return false;
+                if (!NetProfiles.ApplyStationProfileTargets(account, cargo, credits, ships, recoveries,
+                    account == journal.purchaseAccount ? journal.purchaseLots : null)) return false;
             }
             if (!NetFactions.SetBankAmounts(bankTargets)) return false;
 
