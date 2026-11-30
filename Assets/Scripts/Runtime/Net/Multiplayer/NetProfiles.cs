@@ -1135,11 +1135,8 @@ namespace GoF2Remake.Multiplayer
             }
             save.previousStation = origin;
             save.station = arrival;
-            if (save.economyPurchaseLots != null && fuel != null)
-            {
-                // Fuel expenditure is also a cargo sink; cap the receipts to the remaining hold.
-                save.economyPurchaseLots = ReconcilePurchaseLots(save, item => SavedCargoAmount(save.cargo, item));
-            }
+            if (cells > 0 && save.economyPurchaseLots != null)
+                ConsumePurchaseLots(save.economyPurchaseLots, PurchaseItemKey(GalaxyMap.EnergyCellItem), null, cells);
             if (!Write(ProfilePath(login.account.id), JsonUtility.ToJson(save, false))) return null;
             login.account.worth = Worth(save);
             SaveIndex();
@@ -1329,7 +1326,12 @@ namespace GoF2Remake.Multiplayer
         internal static List<EconomyPurchaseLot> EconomyPurchaseLots(string account)
         {
             var prior = ReadSave(account);
-            return ReconcilePurchaseLots(prior, item => CargoAmount(account, item));
+            if (prior == null) return new List<EconomyPurchaseLot>();
+            bool host = false;
+            foreach (var login in logins.Values)
+                if (login.account != null && login.account.id == account && IsHostClient(login.client))
+                { host = true; break; }
+            return ReconcilePurchaseLots(prior, item => host ? Shop.CargoOf(item) : SavedCargoAmount(prior.cargo, item));
         }
 
         internal static int CargoAmount(string id, int item)
