@@ -78,6 +78,7 @@ namespace GoF2Remake.Multiplayer
             ulong client = rpc.Receive.SenderClientId;
             if (!NetRateLimit.Allow(client, NetRateLimit.Kind.Request) || !NetGuard.Station(station)) return;   // no lists for made-up stations
             StockRpc(station, NetStock.HostGet(station), RpcTarget.Single(client, RpcTargetUse.Temp));
+            SendPurchaseQuotes(client, station);
         }
         /// <summary>A player bought (-1, for 'price') or sold (+1) one unit of an item at 'station', docked there; a unit no
         /// longer there goes back.</summary>
@@ -117,6 +118,32 @@ namespace GoF2Remake.Multiplayer
                 dirtyStock.Add(station);
             }
             EconomyTradeResultRpc(station, item, delta, credits, result, request, RpcTarget.Single(client, RpcTargetUse.Temp));
+            if (NetGuard.DockedAt(client, station)) SendPurchaseQuotes(client, station);
+        }
+
+        // Reuse the profile protocol's bounded compressed chunks for large personal manifests.
+        void SendPurchaseQuotes(ulong client, int station)
+        {
+            var parts = NetProfiles.Pack(NetStock.HostPurchaseQuotes(client, station));
+            if (parts == null || parts.Count == 0 || parts.Count > NetProfiles.MaxChunks) return;
+            for (int i = 0; i < parts.Count; i++)
+                PurchaseQuotesRpc(station, i, parts.Count, parts[i], RpcTarget.Single(client, RpcTargetUse.Temp));
+        }
+
+        byte[][] purchaseQuoteParts;
+        int purchaseQuoteStation = -1;
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
+        void PurchaseQuotesRpc(int station, int part, int count, byte[] data, RpcParams rpc = default)
+        {
+            if (count < 1 || count > NetProfiles.MaxChunks || part < 0 || part >= count || data == null) return;
+            if (part == 0) { purchaseQuoteStation = station; purchaseQuoteParts = new byte[count][]; }
+            if (purchaseQuoteParts == null || purchaseQuoteStation != station || purchaseQuoteParts.Length != count) return;
+            purchaseQuoteParts[part] = data;
+            if (part != count - 1) return;
+            foreach (var chunk in purchaseQuoteParts) if (chunk == null) return;
+            string json = NetProfiles.Unpack(purchaseQuoteParts);
+            purchaseQuoteParts = null;
+            if (json != null) NetStock.ApplyPurchaseQuotes(station, json);
         }
 
         [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
