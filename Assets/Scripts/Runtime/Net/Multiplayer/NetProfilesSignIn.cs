@@ -488,6 +488,8 @@ namespace GoF2Remake.Multiplayer
                 Reject(login, "emergency loaner fittings exceed its available slots");
                 return false;
             }
+            // Never trust a client's uploaded purchase prices or origin. Retire receipts for cargo that left the hold.
+            save.economyPurchaseLots = ReconcilePurchaseLots(prior, item => SavedCargoAmount(save.cargo, item));
             int misfits = ClampClasses(save);   // remake mods: gear the ship's class can't mount
             json = JsonUtility.ToJson(save, false);
             if (cut > 0 || misfits > 0)
