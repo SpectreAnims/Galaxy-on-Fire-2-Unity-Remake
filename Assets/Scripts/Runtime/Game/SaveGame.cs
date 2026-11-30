@@ -16,6 +16,14 @@ using UnityEngine;
 
 namespace GoF2Remake.Data
 {
+    // Server-owned provenance of refundable NPC commodity purchases.
+    [Serializable]
+    public class EconomyPurchaseLot
+    {
+        public string station, item;
+        public int amount, price;
+    }
+
     [Serializable]
     public class SaveData
     {
@@ -39,6 +47,7 @@ namespace GoF2Remake.Data
         /// the Cronus: the row was added before the flag existed).</summary>
         public int khadorCronusGift = -1;
         public List<ItemStack> equipment, cargo;
+        public List<EconomyPurchaseLot> economyPurchaseLots;
         public bool deathLoaner;
         // Creation-only intent: consumed before the server completes a new pilot identity.
         public bool originStartAsPirate;
