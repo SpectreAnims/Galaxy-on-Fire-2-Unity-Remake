@@ -72,7 +72,7 @@ namespace GoF2Remake.UI
         // The lock plate as last built (Update).
         Target plateTarget;
         int platePct = -1, plateRace = int.MinValue, plateHull = -1;
-        string plateName, plateText;
+        string plateName, plateText, plateStatus;
         Texture2D plateIcon;
         readonly MarkerTextures[] factionTextures = new MarkerTextures[4];
         // The far marker options, read once per frame (Update).
@@ -320,7 +320,8 @@ namespace GoF2Remake.UI
                 var locked = radar.Locked;
                 // Damage can arrive after CombatRadar.Update but before the HUD paints this frame.
                 if (locked != null && (!locked.Targetable || locked.cloaked || !radar.Detects(locked))) locked = null;
-                DrawLeadMarkers(drawLock ? radar : null, cam, origin, centre);
+                // Use the upstream visibility setting with SMEP's multi-profile lead solver, never a second pip.
+                DrawLeadMarkers(drawLock && locked != null && Settings.TargetLead ? radar : null, cam, origin, centre);
                 if (drawLock && plateFree && locked != null)
                 {
                     lockPlate.EnableInClassList("lock-plate--shown", true);
@@ -332,12 +333,16 @@ namespace GoF2Remake.UI
                     int pct = Mathf.RoundToInt(locked.HullFraction * 100f);
                     // Remake mods (a scanner's "scanShip"): its hull after the name, "Pirate · Phantom 85%".
                     int hull = radar.ShipScan ? locked.shipType : -1;
-                    if (locked != plateTarget || pct != platePct || locked.displayName != plateName || locked.race != plateRace || hull != plateHull || lockOre.text != plateText)
+                    string status = locked.PlateStatus?.Invoke();   // remake (Data.Crew): what a crew pilot is doing
+                    if (locked != plateTarget || pct != platePct || locked.displayName != plateName || locked.race != plateRace || hull != plateHull || lockOre.text != plateText
+                        || status != plateStatus)
                     {
                         plateTarget = locked; platePct = pct; plateName = locked.displayName; plateRace = locked.race; plateHull = hull;
+                        plateStatus = status;
                         string who = string.IsNullOrEmpty(locked.displayName) ? RaceName(locked.race) : locked.displayName;
                         if (hull >= 0) who = $"{who} · {GameNames.Ship(hull)}";
                         lockOre.text = locked.plateNameOnly && !string.IsNullOrEmpty(locked.displayName) ? who : $"{who} {pct}%";
+                        if (!string.IsNullOrEmpty(status)) lockOre.text += $" · {status}";
                         plateText = lockOre.text;
                         plateIcon = locked.plateNoIcon ? null
                             : Modding.ModRaces.Is(locked.race) ? Modding.ModRaces.Icon(locked.race) ?? RaceTex(Standing.Look(locked.race))   // remake mods: a faction's emblem
