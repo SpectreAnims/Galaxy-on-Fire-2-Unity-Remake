@@ -790,6 +790,7 @@ namespace GoF2Remake.Multiplayer
                 .ConvertAll(e => new ItemStack(e.item, e.amount) { builtIn = true, slot = e.slot });
             save.equipment.AddRange(fitted);
             save.cargo = returnedEquipment;
+            save.economyPurchaseLots = new List<EconomyPurchaseLot>();
             save.selectedSecondary = -1;
             save.station = save.lastDockedStation = respawn;
             save.lastDeathPenaltyId = pending.id;
@@ -1048,6 +1049,8 @@ namespace GoF2Remake.Multiplayer
                 stack.amount = (int)next;
                 if (stack.amount == 0) save.cargo.Remove(stack);
             }
+            if (delta < 0 && save.economyPurchaseLots != null)
+                ConsumePurchaseLots(save.economyPurchaseLots, PurchaseItemKey(item), null, -delta);
             if (!Write(ProfilePath(id), JsonUtility.ToJson(save, false))) return false;
             int unitValue = Math.Max(0, NetGame.Db.Item(item)?.minPrice ?? 0);
             AdjustWorth(id, (long)unitValue * delta);
@@ -1132,6 +1135,11 @@ namespace GoF2Remake.Multiplayer
             }
             save.previousStation = origin;
             save.station = arrival;
+            if (save.economyPurchaseLots != null && fuel != null)
+            {
+                // Fuel expenditure is also a cargo sink; cap the receipts to the remaining hold.
+                save.economyPurchaseLots = ReconcilePurchaseLots(save, item => SavedCargoAmount(save.cargo, item));
+            }
             if (!Write(ProfilePath(login.account.id), JsonUtility.ToJson(save, false))) return null;
             login.account.worth = Worth(save);
             SaveIndex();
@@ -1245,6 +1253,85 @@ namespace GoF2Remake.Multiplayer
             return save != null && save.unsaleable?.Contains(item) != true;
         }
 
+        internal static string PurchaseStationKey(int station) =>
+            Modding.ModWorld.StationKey(station) ?? station.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        internal static string PurchaseItemKey(int item) =>
+            Modding.ModContent.ItemKey(item) ?? item.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        internal static List<EconomyPurchaseLot> CopyPurchaseLots(List<EconomyPurchaseLot> source)
+        {
+            var result = new List<EconomyPurchaseLot>();
+            if (source != null)
+                foreach (var lot in source)
+                    if (lot != null && lot.amount > 0 && lot.price >= 0 && !string.IsNullOrEmpty(lot.item) && !string.IsNullOrEmpty(lot.station))
+                        result.Add(new EconomyPurchaseLot { station = lot.station, item = lot.item, amount = lot.amount, price = lot.price });
+            return result;
+        }
+
+        // Consume origin-matching lots first for a return, then any remaining tracked
+        // lots FIFO. Untracked cargo never creates a purchase receipt.
+        internal static List<int> ConsumePurchaseLots(List<EconomyPurchaseLot> lots, string item, string station, int units)
+        {
+            var prices = new List<int>();
+            int remaining = Math.Max(0, units);
+            if (station != null)
+                foreach (var lot in lots)
+                {
+                    if (remaining == 0) break;
+                    if (lot.item != item || lot.station != station) continue;
+                    int take = Math.Min(remaining, lot.amount);
+                    for (int i = 0; i < take; i++) prices.Add(lot.price);
+                    remaining -= take; lot.amount -= take;
+                }
+            foreach (var lot in lots)
+            {
+                if (remaining == 0) break;
+                if (lot.item != item) continue;
+                int take = Math.Min(remaining, lot.amount);
+                remaining -= take; lot.amount -= take;
+            }
+            lots.RemoveAll(lot => lot.amount <= 0);
+            return prices;
+        }
+
+        internal static void AddPurchaseLot(List<EconomyPurchaseLot> lots, string station, string item, int price)
+        {
+            var last = lots.Count == 0 ? null : lots[lots.Count - 1];
+            if (last != null && last.station == station && last.item == item && last.price == price && last.amount < int.MaxValue)
+                last.amount++;
+            else lots.Add(new EconomyPurchaseLot { station = station, item = item, price = price, amount = 1 });
+        }
+
+        // Only accepted server state can carry provenance forward. For other cargo
+        // sinks, retire tracked units conservatively; never resurrect old receipts.
+        internal static List<EconomyPurchaseLot> ReconcilePurchaseLots(SaveData prior, Func<int, int> current)
+        {
+            var lots = CopyPurchaseLots(prior?.economyPurchaseLots);
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var lot in lots) keys.Add(lot.item);
+            foreach (string key in keys)
+            {
+                if (!Modding.ModContent.TryResolveItem(key, out int item))
+                {
+                    lots.RemoveAll(lot => lot.item == key);
+                    continue;
+                }
+                int before = Math.Max(0, SavedCargoAmount(prior.cargo, item));
+                int after = Math.Max(0, current(item));
+                long tracked = 0;
+                foreach (var lot in lots) if (lot.item == key) tracked += lot.amount;
+                int remove = (int)Math.Min(int.MaxValue, Math.Max(Math.Max(0, before - after), tracked - after));
+                ConsumePurchaseLots(lots, key, null, remove);
+            }
+            return lots;
+        }
+
+        internal static List<EconomyPurchaseLot> EconomyPurchaseLots(string account)
+        {
+            var prior = ReadSave(account);
+            return ReconcilePurchaseLots(prior, item => CargoAmount(account, item));
+        }
+
         internal static int CargoAmount(string id, int item)
         {
             if (id == null || item < 0) return -1;
@@ -1295,6 +1382,7 @@ namespace GoF2Remake.Multiplayer
             save.cargo ??= new List<ItemStack>();
             int previous = host ? liveBefore : SavedCargoAmount(save.cargo, item);
             if (previous < 0) return false;
+            save.economyPurchaseLots = ReconcilePurchaseLots(save, key => key == item ? amount : SavedCargoAmount(save.cargo, key));
             ApplyAbsoluteCargoTarget(save.cargo, item, amount);
             if (!Write(ProfilePath(id), JsonUtility.ToJson(save, false))) return false;
 
@@ -1507,7 +1595,7 @@ namespace GoF2Remake.Multiplayer
         }
 
         /// <summary>Apply one journal account's absolute targets in a single durable profile write.</summary>
-        internal static bool ApplyStationProfileTargets(string id, Dictionary<int, int> cargo, long? credits, List<StoredShip> ships, List<DeathRecovery> recoveries = null)
+        internal static bool ApplyStationProfileTargets(string id, Dictionary<int, int> cargo, long? credits, List<StoredShip> ships, List<DeathRecovery> recoveries = null, List<EconomyPurchaseLot> purchaseLots = null)
         {
             if (string.IsNullOrEmpty(id) || (credits.HasValue && credits.Value < 0)) return false;
             if (ships != null && (ships.Count > 100 || ships.Exists(x => x == null || x.ship < 0))) return false;
@@ -1526,6 +1614,8 @@ namespace GoF2Remake.Multiplayer
             }
             if (save == null) return false;
             save.cargo ??= new List<ItemStack>();
+            save.economyPurchaseLots = purchaseLots != null ? CopyPurchaseLots(purchaseLots) :
+                ReconcilePurchaseLots(save, item => cargo.TryGetValue(item, out int target) ? target : SavedCargoAmount(save.cargo, item));
             foreach (var pair in cargo)
                 ApplyAbsoluteCargoTarget(save.cargo, pair.Key, pair.Value);
             if (credits.HasValue) save.credits = credits.Value;
