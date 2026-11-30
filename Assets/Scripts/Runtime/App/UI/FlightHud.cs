@@ -930,7 +930,7 @@ namespace GoF2Remake.UI
 
             // Weapons: crosshair and hit flash (the secondary's name is the plate at the bottom centre, TouchControls).
             UpdateCrosshair();
-            miningView.UpdateLock(mining, crosshair.style.left, crosshair.style.top, !crosshair.ClassListContains("crosshair--hidden") && phase == Mining.Phase.Idle);
+            miningView.UpdateLock(mining, new StyleLength(CrosshairPos.x), new StyleLength(CrosshairPos.y), !crosshair.ClassListContains("crosshair--hidden") && phase == Mining.Phase.Idle);
             miningView.UpdateGame(mining, Time.deltaTime * 1000f);
             hackingView?.Update(docking);
             // Remake (CapitalShips): docked at the carrier, its resupply window opens (closing it undocks).
@@ -953,8 +953,6 @@ namespace GoF2Remake.UI
                 if (on) transferCounter.text = $"{docking.TransferLabel.UiCaps()}  {docking.TransferDone} / {docking.TransferTotal}";
                 else if (rift != null) transferCounter.text = rift.UiCaps();
             }
-            lockRingElement.style.left = crosshair.style.left;
-            lockRingElement.style.top = crosshair.style.top;
             navView.Update(nav, Camera.main, touchNavShown, phase,
                            level.Layout.alienOrbit ? Standing.Void : level.Layout.raceId, level.SystemJumpgateStation, level.StationInfo != null ? level.StationInfo.techLevel : 0);
             bool cinematic = (nav != null && nav.Jumping) || (jump != null && jump.Cinematic);
